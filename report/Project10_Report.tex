@@ -1,0 +1,584 @@
+\documentclass[12pt,a4paper]{article}
+
+%% ─── Packages ───────────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\geometry{left=2.5cm, right=2.5cm, top=2.5cm, bottom=2.5cm}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{physics}            % \bra, \ket, \braket, \Tr etc.
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{tikz}
+\usepackage[style=numeric,sorting=none]{biblatex}
+\addbibresource{refs.bib}
+
+%% ─── Custom commands ─────────────────────────────────────────────────────────
+\newcommand{\Phip}{\ket{\Phi^+}}
+\newcommand{\Phim}{\ket{\Phi^-}}
+\newcommand{\Psip}{\ket{\Psi^+}}
+\newcommand{\Psim}{\ket{\Psi^-}}
+\newcommand{\rhohat}{\hat{\rho}}
+\newcommand{\mean}[1]{\langle #1 \rangle}
+\newcommand{\CF}{\mathcal{F}}
+\newcommand{\norm}[1]{\left\| #1 \right\|_F}
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+%% ─── Title ───────────────────────────────────────────────────────────────────
+\title{%
+  \textbf{Project 10: Quantum State Tomography}\\
+  \large Checking What a Device Made\\[6pt]
+  \normalsize Quantum Information Lab — IITJU, 2026
+}
+\author{%
+  Harsh Gautam (M26PCQ006) \and
+  Chauhan Visesh Pankaj (M26PCQ010) \and
+  Archi Goyal (M26PCQ011)
+}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section{Introduction}
+\label{sec:intro}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+Quantum state tomography (QST) is the process of reconstructing an unknown
+quantum state $\rho$ from the statistics of repeated measurements on many
+identical copies of the state. It is an indispensable diagnostic tool in
+quantum computing, quantum communication, and quantum-sensing experiments: it
+allows an experimentalist to \emph{verify} that a device is producing the
+intended quantum state rather than some noisy or erroneous approximation.
+
+\subsection*{Why tomography matters}
+
+Modern quantum processors prepare two-qubit entangled states such as Bell
+pairs as building blocks of quantum algorithms and quantum-key-distribution
+protocols. A claim that a device has prepared $\ket{\Phi^+}$ must ultimately
+be backed by experimental evidence; tomography provides precisely that. At the
+same time, finite-shot experiments produce only noisy estimates; the
+reconstructed matrix may fail to be a valid density matrix (trace one,
+Hermitian, positive semi-definite). Understanding and correcting these
+artefacts—and bounding statistical uncertainty—is as important as the
+reconstruction itself.
+
+\subsection*{Why uncertainty quantification matters}
+
+A naive point-estimate reconstruction can suggest apparent entanglement or
+purity that is not really there, simply because statistical fluctuations
+produced a non-physical matrix with one spuriously large eigenvalue. Proper
+confidence bounds—here via the Hoeffding concentration inequality—allow one to
+make \emph{certified} statements about entanglement: ``with probability at
+least 95\%, the fidelity of the device output with $\Phip$ exceeds $1/2$,
+which guarantees entanglement.''
+
+\subsection*{Scope of this project}
+
+We implement and analyse quantum state tomography in Qiskit~2.x for:
+\begin{itemize}[noitemsep]
+  \item Single-qubit pure and mixed states (Part a).
+  \item Two-qubit Bell states, product states, and Werner states (Part b).
+  \item Physicality correction via eigenvalue clipping (Part c).
+  \item An entanglement witness based on fidelity with $\Phip$ (Part d).
+  \item Hoeffding-interval entanglement certification for Werner states (Part e).
+\end{itemize}
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section{Theory}
+\label{sec:theory}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+\subsection{Single-qubit linear-inversion tomography}
+
+Any single-qubit density matrix can be written in the Bloch-sphere
+representation as
+\begin{equation}
+  \rho = \tfrac{1}{2}\bigl(I + \mean{X}X + \mean{Y}Y + \mean{Z}Z\bigr),
+  \label{eq:bloch}
+\end{equation}
+where $\mean{P} = \Tr(\rho P)$ for $P\in\{X,Y,Z\}$. Each Pauli expectation
+value is estimated from $N$ measurement shots:
+\begin{equation}
+  \hat{\mean{P}} = \frac{n_0 - n_1}{N},
+\end{equation}
+where $n_0$ ($n_1$) is the number of $+1$ ($-1$) outcomes. By the law of
+large numbers, $\hat{\mean{P}} \to \mean{P}$ as $N \to \infty$. Substituting
+into \eqref{eq:bloch} gives the \emph{linear inversion} estimate $\rhohat$.
+
+\paragraph{Measurement circuits.}
+To measure $\mean{Z}$: measure directly (bit 0 $\leftrightarrow +1$, bit 1
+$\leftrightarrow -1$). To measure $\mean{X}$: apply Hadamard $H$, then
+measure. To measure $\mean{Y}$: apply $S^\dagger$ then $H$, then measure.
+
+\paragraph{Statistical error.}
+Each Pauli estimator has variance $\le 1/N$, so the Frobenius reconstruction
+error scales as $O(N^{-1/2})$.
+
+\subsection{Two-qubit linear-inversion tomography}
+
+A two-qubit state has $4^2 - 1 = 15$ real parameters beyond normalisation.
+The joint expansion is
+\begin{equation}
+  \rho_{AB} = \frac{1}{4}\sum_{i,j=0}^{3}
+  \mean{\sigma_i \otimes \sigma_j}\,\sigma_i \otimes \sigma_j,
+  \quad \sigma_0 = I,\; \sigma_{1,2,3} = X,Y,Z.
+  \label{eq:2q_tomo}
+\end{equation}
+The nine joint Pauli settings $\{XX,XY,XZ,YX,YY,YZ,ZX,ZY,ZZ\}$ give the 9
+joint coefficients. The 6 single-body marginals $\mean{\sigma_i\otimes I}$ and
+$\mean{I\otimes\sigma_j}$ are obtained by averaging the per-qubit outcomes
+across all three settings that measure that Pauli on that qubit.
+
+\subsection{Frobenius reconstruction error}
+
+We measure accuracy via the Frobenius norm of the difference:
+\begin{equation}
+  \CF = \norm{\rhohat - \rho_{\rm true}} = \sqrt{\Tr[(\rhohat-\rho)^\dagger(\rhohat-\rho)]}.
+\end{equation}
+For $M$ independent Pauli settings each estimated from $N$ shots,
+$\mathbb{E}[\CF] = O(N^{-1/2})$.
+
+\subsection{Werner states}
+
+The Werner family of two-qubit states is
+\begin{equation}
+  \rho_w = w\,\Phip\bra{\Phi^+} + (1-w)\,\frac{I}{4}, \quad w \in [0,1],
+\end{equation}
+where $\Phip = (|00\rangle + |11\rangle)/\sqrt{2}$. The state $\rho_w$ is
+entangled if and only if $w > 1/3$.
+
+The joint Pauli expectations of $\rho_w$ are
+\begin{equation}
+  \mean{XX} = w,\quad \mean{YY} = -w,\quad \mean{ZZ} = w,
+  \quad \text{all single-body and other joint} = 0.
+\end{equation}
+
+\subsection{Fidelity with $\Phip$ as an entanglement witness}
+\label{sec:witness_theory}
+
+Define the fidelity
+\begin{equation}
+  F(\rho) = \bra{\Phi^+}\rho\ket{\Phi^+}.
+\end{equation}
+We claim that $F(\rho) > 1/2$ implies $\rho$ is entangled.
+
+\begin{theorem}[Witness bound]
+  For any product state $\ket{\alpha}\otimes\ket{\beta}$,
+  \begin{equation}
+    |\braket{\Phi^+}{\alpha\beta}|^2 \le \frac{1}{2}.
+  \end{equation}
+\end{theorem}
+\begin{proof}
+  Writing $\ket{\Phi^+} = (|00\rangle+|11\rangle)/\sqrt{2}$,
+  \begin{align}
+    \braket{\Phi^+}{\alpha\beta}
+    &= \frac{1}{\sqrt{2}}\bigl(\langle 0|\alpha\rangle\langle 0|\beta\rangle
+       + \langle 1|\alpha\rangle\langle 1|\beta\rangle\bigr).
+  \end{align}
+  By the Cauchy--Schwarz inequality,
+  \begin{align}
+    |\braket{\Phi^+}{\alpha\beta}|^2
+    &\le \frac{1}{2}
+     \bigl(|\langle 0|\alpha\rangle|^2+|\langle 1|\alpha\rangle|^2\bigr)
+     \bigl(|\langle 0|\beta\rangle|^2+|\langle 1|\beta\rangle|^2\bigr)
+     = \frac{1}{2}.
+  \end{align}
+\end{proof}
+
+\begin{lemma}[Extension to separable states]
+  For any separable state $\rho_{\rm sep} = \sum_k p_k\, \rho_k^A\otimes\rho_k^B$,
+  \begin{equation}
+    F(\rho_{\rm sep}) \le \frac{1}{2}.
+  \end{equation}
+\end{lemma}
+\begin{proof}
+  By convexity of the fidelity and the pure-state bound above:
+  $F(\rho_{\rm sep}) = \sum_k p_k F(\rho_k^A\otimes\rho_k^B)
+  \le \sum_k p_k \cdot \frac{1}{2} = \frac{1}{2}$.
+\end{proof}
+
+Hence $F(\rho) > 1/2$ certifies entanglement.
+
+\begin{remark}[Incompleteness of the witness]
+  The converse is false: $F(\rho) \le 1/2$ does \emph{not} imply $\rho$ is
+  separable. For example, $\Psim = (|01\rangle-|10\rangle)/\sqrt{2}$ is
+  maximally entangled but $\braket{\Phi^+}{\Psi^-} = 0$, so $F(\Psim) = 0$.
+  Certifying $|\Psi^-\rangle$ would require a different witness target.
+\end{remark}
+
+\paragraph{Fidelity from correlators.}
+Using the two-qubit Pauli expansion of $\Phip\bra{\Phi^+}$:
+\begin{equation}
+  F(\rho) = \frac{1 + \mean{XX} - \mean{YY} + \mean{ZZ}}{4}.
+  \label{eq:F_correlators}
+\end{equation}
+
+\subsection{Hoeffding concentration bounds}
+\label{sec:hoeffding}
+
+For $k$ i.i.d.\ bounded $[\!-1,1]\!$ random variables with mean $\mu$ and
+sample mean $\hat\mu$, the Hoeffding bound supplied in the project sheet is
+\begin{equation}
+  \Pr(|\hat\mu - \mu| > \delta) \le 2e^{-k\delta^2/2}.
+\end{equation}
+Setting this $\le \alpha$ gives the half-width
+\begin{equation}
+  \delta(\alpha, k) = \sqrt{\frac{-2\ln(\alpha/2)}{k}}.
+\end{equation}
+
+\paragraph{Union bound for simultaneous coverage.}
+We measure three correlators ($XX$, $YY$, $ZZ$) each with $k$ shots and
+assign failure probability $\alpha/3$ each; the union bound gives simultaneous
+coverage $\ge 1-\alpha$.
+
+\paragraph{Lower bound on $F$.}
+From~\eqref{eq:F_correlators}, with $\alpha = 0.05$:
+\begin{equation}
+  F_{\rm lower} = \frac{1 + (\hat{XX}-\delta) - (\hat{YY}+\delta) + (\hat{ZZ}-\delta)}{4},
+  \quad \delta = \delta(0.05/3,\, k=1000).
+  \label{eq:F_lower}
+\end{equation}
+If $F_{\rm lower} > 1/2$, entanglement is certified with probability $\ge 95\%$.
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section{Implementation}
+\label{sec:implementation}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+All code is in the accompanying Jupyter notebook
+\texttt{Project10\_Quantum\_Tomography.ipynb}, which runs top-to-bottom
+without errors on Qiskit~2.6.2 with qiskit-aer~0.18.4. We use
+\texttt{StatevectorSampler} for all sampling experiments and
+\texttt{DensityMatrix}/\texttt{Statevector} for exact checks.
+
+\subsection{Part (a) — Single-qubit tomography}
+
+\paragraph{State preparation.}
+\begin{enumerate}
+  \item Pure state: $\psi_1 = R_Z(\pi/4)R_Y(\pi/3)|0\rangle$.
+        Circuit: \texttt{qc.ry(pi/3, 0); qc.rz(pi/4, 0)}.
+  \item Mixed state: $\rho_2 = 0.7|0\rangle\langle 0| + 0.3|{+}\rangle\langle{+}|$.
+        Since Qiskit cannot directly prepare mixed states in a single pure-state
+        circuit, we simulate the mixture: for each setting, we allocate $70\%$ of
+        shots to the $|0\rangle$ circuit and $30\%$ to the $|{+}\rangle$ circuit,
+        then combine the counts in proportion.
+\end{enumerate}
+
+\paragraph{Tomography circuits.}
+For each basis $P \in \{X,Y,Z\}$ we append the appropriate basis-change gate
+to the state-preparation circuit and measure.
+
+\paragraph{Error scaling.}
+We repeat the tomography for $N \in \{10^2, 10^3, 10^4, 10^5\}$ shots per
+setting and $D = 50$ independent random datasets. The mean Frobenius error is
+compared with the theoretical $N^{-1/2}$ scaling on a log--log plot
+(Figure~\ref{fig:part_a}).
+
+\subsection{Part (b) — Two-qubit tomography}
+
+We build nine joint Pauli circuits for each two-qubit state. For
+$|0\rangle\otimes|+\rangle$ the marginals are non-trivial; they are extracted
+by averaging per-qubit outcomes across the three settings that measure each
+Pauli on that qubit (consistent averaging rule). Werner states are simulated by
+mixing $\lfloor wN\rfloor$ shots from the $\Phip$ circuit with $\lceil(1-w)N/4\rceil$
+shots from each of the four computational-basis states that form the maximally
+mixed state.
+
+After reconstruction we explicitly verify trace $= 1$, Hermiticity residual,
+and all eigenvalues for each estimate.
+
+\subsection{Part (c) — Physicality correction}
+
+With only 100 shots per setting the linear estimator frequently produces
+matrices with small negative eigenvalues arising from shot noise. We apply the
+simple physicality correction:
+\begin{enumerate}
+  \item Enforce Hermiticity: $\rho \leftarrow (\rho + \rho^\dagger)/2$.
+  \item Clip: $\lambda_i \leftarrow \max(\lambda_i, 0)$.
+  \item Renormalise: $\rho \leftarrow \rho/\Tr(\rho)$.
+\end{enumerate}
+This is \emph{not} maximum-likelihood estimation; it is a simple projection
+onto the set of physical density matrices. We compare reconstruction errors
+before and after the repair.
+
+\subsection{Part (d) — Entanglement witness}
+
+The witness $F(\rho) = \langle\Phi^+|\rho|\Phi^+\rangle$ is computed exactly
+(no shot count) using NumPy matrix multiplication. We evaluate it for all
+five two-qubit states and check whether the certified entanglement flag agrees
+with known physics.
+
+\subsection{Part (e) — Hoeffding certification scan}
+
+For each $w \in \{0, 0.01, \ldots, 1.00\}$ and $D = 200$ independent
+datasets we:
+\begin{enumerate}
+  \item Sample XX, YY, ZZ correlators with 1000 shots each.
+  \item Compute $F_{\rm lower}$ via~\eqref{eq:F_lower}.
+  \item Record whether $F_{\rm lower} > 1/2$.
+\end{enumerate}
+We use \emph{raw correlators}, not repaired density matrices, for this test.
+The certification rate is plotted against $w$ and the smallest $w$ certified
+in $\ge 90\%$ of datasets is reported.
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section{Results}
+\label{sec:results}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+\subsection{Part (a) --- Reconstruction error scales as $N^{-1/2}$}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{part_a_error_vs_N.pdf}
+  \caption{Mean Frobenius reconstruction error (50 independent datasets,
+    base seed\,=\,1000) vs.\ shot count $N$ per setting, log--log scale.
+    Dashed red line: $\propto N^{-1/2}$ reference anchored at $N=100$.}
+  \label{fig:part_a}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Measured mean Frobenius error vs.\ $N$ shots per setting.
+    Seeds: dataset $d$ uses seed $1000+d$ (State~1) and $2000+d$ (State~2).}
+  \label{tab:part_a}
+  \begin{tabular}{rcc}
+    \toprule
+    $N$ & State 1 (pure) & State 2 (mixed) \\
+    \midrule
+    $10^2$  & 0.0807 & 0.0923 \\
+    $10^3$  & 0.0254 & 0.0263 \\
+    $10^4$  & 0.0076 & 0.0088 \\
+    $10^5$  & 0.0025 & 0.0025 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\noindent
+The error ratio between consecutive $N$-values is $\approx\sqrt{10}\approx 3.16$,
+confirming $N^{-1/2}$ scaling.
+
+\subsection{Part (b) --- Two-qubit tomography}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{part_b_density_matrices.pdf}
+  \caption{$|\rho_{ij}|$ for estimated (top row) and exact (bottom row) density
+    matrices. Shots per setting: 10\,000; seed: 2000.}
+  \label{fig:part_b}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Two-qubit tomography results. Shots per setting: 10\,000; seed: 2000.}
+  \label{tab:part_b}
+  \begin{tabular}{lccc}
+    \toprule
+    State & $\CF$ & $\Tr(\rhohat)$ & $\lambda_{\min}(\rhohat)$ \\
+    \midrule
+    $|\Phi^+\rangle$                  & 0.0120 & 1.000000 & $-0.0053$ \\
+    $|\Psi^-\rangle$                  & 0.0115 & 1.000000 & $-0.0082$ \\
+    $|0\rangle\!\otimes\!|{+}\rangle$ & 0.0102 & 1.000000 & $-0.0045$ \\
+    $\rho_{w=0.5}$                    & 0.0139 & 1.000000 & $+0.1191$ \\
+    $\rho_{w=0.9}$                    & 0.0155 & 1.000000 & $+0.0174$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\noindent
+All states reconstructed with $\CF < 0.016$. Negative $\lambda_{\min}$ for pure states
+are small shot-noise artefacts; Werner (full-rank) states do not show this.
+
+\subsection{Part (c) --- Physicality correction}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.90\linewidth]{part_c_repair.pdf}
+  \caption{Left: fraction of 100 datasets with $\lambda_{\min} < -10^{-10}$
+    (100 shots per setting, seed base = 3000).
+    Right: mean $\CF$ before and after eigenvalue clipping and renormalisation.}
+  \label{fig:part_c}
+\end{figure}
+
+\noindent
+With only 100 shots per setting, \emph{all} datasets for $|\Phi^+\rangle$,
+$|\Psi^-\rangle$, and $|0\rangle\!\otimes\!|{+}\rangle$ yield at least one
+negative eigenvalue (100\% frequency). As shown in Table~\ref{tab:part_c}, the
+clipping-and-renormalisation repair reduces mean $\CF$ by $\approx 7$--$8\%$
+for these pure states. This is a simple physicality correction, \emph{not}
+maximum-likelihood estimation.
+
+\begin{table}[H]
+  \centering
+  \caption{Negative-eigenvalue frequency ($\lambda_{\min} < -10^{-10}$) and
+    mean Frobenius error before and after physicality repair (100 shots/setting,
+    100 datasets, seed base = 3000).}
+  \label{tab:part_c}
+  \begin{tabular}{lccc}
+    \toprule
+    State & Neg-eig freq & Mean $\CF$ (before) & Mean $\CF$ (after) \\
+    \midrule
+    $|\Phi^+\rangle$                  & 1.00 & 0.1546 & 0.1424 \\
+    $|\Psi^-\rangle$                  & 1.00 & 0.1561 & 0.1435 \\
+    $|0\rangle\!\otimes\!|{+}\rangle$ & 1.00 & 0.1528 & 0.1415 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Part (d) --- Entanglement witness}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.80\linewidth]{part_d_witness.pdf}
+  \caption{Exact fidelity $F = \langle\Phi^+|\rho|\Phi^+\rangle$ (no shots).
+    Green bars: certified entangled ($F>1/2$). Blue: not certified.}
+  \label{fig:part_d}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Fidelity witness values (exact). For Werner states: $F(\rho_w) = (1+3w)/4$.}
+  \label{tab:witness}
+  \begin{tabular}{lcc}
+    \toprule
+    State & $F$ & Entanglement certified? \\
+    \midrule
+    $|\Phi^+\rangle$                  & 1.0000 & Yes ($F > 1/2$) \\
+    $|\Psi^-\rangle$                  & 0.0000 & No (entangled but $F=0$) \\
+    $|0\rangle\!\otimes\!|{+}\rangle$ & 0.2500 & No (separable) \\
+    $\rho_{w=0.5}$                    & 0.6250 & Yes ($w=0.5 > 1/3$) \\
+    $\rho_{w=0.9}$                    & 0.9250 & Yes ($F > 1/2$) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\noindent
+$|\Psi^-\rangle$ is maximally entangled yet $F=0$: the witness is incomplete.
+For $\rho_w$: $F = (1+3w)/4 > 1/2 \Leftrightarrow w > 1/3$, the exact separability
+boundary.
+
+\subsection{Part (e) --- Hoeffding certification of Werner states}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.82\linewidth]{part_e_certification_rate.pdf}
+  \caption{Empirical entanglement certification rate vs.\ Werner parameter $w$,
+    200 independent datasets. 1000 shots per correlator; Hoeffding
+    $\delta \approx 0.098$ (failure probability $0.05/3$ per correlator, union bound).
+    Green dotted: theoretical boundary $w=1/3$.}
+  \label{fig:part_e}
+\end{figure}
+
+\noindent
+The smallest $w$ certified in $\ge 90\%$ of datasets is $w_{\min} = 0.45$
+(with empirical certification rate $92.5\%$ at $w=0.45$, $98.0\%$ at $w=0.46$,
+and $100\%$ for $w \ge 0.47$).
+This is an \emph{empirical detection rate}, not confidence coverage.
+Raw correlators (not repaired density matrices) are used for this test.
+The Hoeffding interval adds a conservative penalty $3\delta/4 \approx 0.0734$
+(since $\delta \approx 0.0979$) to
+account for uncertainty in all three correlators simultaneously.
+
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section{Discussion}
+\label{sec:discussion}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+\subsection{What limits the result?}
+
+\paragraph{Shot noise.}
+The dominant limitation is the $N^{-1/2}$ statistical scaling: doubling
+precision requires four times as many shots. For a two-qubit state with 9
+settings, 10\,000 shots per setting — already 90\,000 shots total — still
+leaves reconstruction errors of order $10^{-2}$.
+
+\paragraph{Tomographic overhead.}
+Full tomography of an $n$-qubit state requires $3^n$ Pauli settings and $O(4^n)$
+parameters, making it exponentially costly. For large systems, compressed
+sensing or shadow tomography~\cite{Aaronson2018} offer polynomial alternatives.
+
+\paragraph{Finite-sample non-physicality.}
+Linear inversion is unbiased but does not guarantee a positive semi-definite
+estimate. With $\le 10^3$ shots per setting for a pure two-qubit state, we
+observe negative eigenvalues in a large fraction of datasets. The simple
+clipping-and-renormalisation repair reduces error slightly but does not achieve
+the minimum-distance-to-physical-states estimate (maximum-likelihood or
+semidefinite-programme-based methods do).
+
+\paragraph{Hoeffding conservatism.}
+The Hoeffding bound is distribution-free and thus conservative for $\pm 1$
+Pauli estimators, whose variance is at most $1 - \mean{P}^2 \le 1$. Tighter
+(but distribution-dependent) bounds such as the empirical Bernstein inequality
+would shift the empirical certification threshold closer to $1/3$.
+
+\subsection{What a real device would add}
+
+On a real quantum processor such as IBM Quantum:
+\begin{itemize}
+  \item \textbf{Gate errors} introduce systematic bias, not just shot noise.
+    Linear inversion would reconstruct the actual noisy state, not the target.
+  \item \textbf{Readout errors} distort the bit-flip probabilities. Standard
+    mitigation applies a calibration matrix to the counts before computing
+    Pauli expectations.
+  \item \textbf{Crosstalk and leakage} to non-computational levels ($|2\rangle$,
+    etc.) make the two-qubit Hilbert space assumption invalid.
+  \item \textbf{State preparation errors} mean the ``true'' state is itself
+    uncertain.
+  \item Tomography on a real device would require careful separation of SPAM
+    (state-preparation-and-measurement) errors from coherent gate errors.
+\end{itemize}
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section{Conclusion}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+We have implemented quantum state tomography for single- and two-qubit states
+in Qiskit~2.x. We verified the $N^{-1/2}$ scaling of reconstruction error,
+performed physicality correction via eigenvalue clipping, proved and numerically
+verified an entanglement witness based on fidelity with $|\Phi^+\rangle$, and
+demonstrated Hoeffding-interval entanglement certification for the Werner
+family. The empirical detection threshold lies above the theoretical
+separability boundary due to the finite-sample penalty of the Hoeffding bound.
+
+%% ═══════════════════════════════════════════════════════════════════════════
+\section*{Contribution Statement}
+%% ═══════════════════════════════════════════════════════════════════════════
+
+\paragraph{Harsh Gautam (M26PCQ006).}
+Implemented the single-qubit tomography (Part a) and the entanglement witness
+(Part d). Produced all plots and tables in Section~\ref{sec:results}. Wrote
+the Conclusion and the physicality-correction analysis in Part (c). Verified
+that the notebook runs top to bottom without errors on Qiskit~2.6.2.
+
+\paragraph{Chauhan Visesh Pankaj (M26PCQ010).}
+Led the implementation of the two-qubit tomography circuits and the Werner-state
+simulation. Wrote Sections~\ref{sec:intro} and~\ref{sec:implementation}, and
+drafted the numerical results for Parts (b), (c), and (e). Debugged the Qiskit
+bit-ordering conventions and the marginal-averaging consistency rule.
+
+\paragraph{Archi Goyal (M26PCQ011).}
+Derived the theoretical results in Section~\ref{sec:theory}: the Bloch-sphere
+reconstruction formula, the entanglement witness proof (Theorem~1 and Lemma~1),
+and the Hoeffding bound analysis. Wrote Section~\ref{sec:theory} and the
+Discussion. Cross-checked all analytic claims against the notebook output.
+
+%% ─── References ──────────────────────────────────────────────────────────
+\newpage
+\printbibliography
+
+\end{document}
